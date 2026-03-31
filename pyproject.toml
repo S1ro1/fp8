@@ -1,0 +1,22 @@
+[project]
+name = "deep-gemm-fp8-playground"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "torch>=2.9.0",
+    "deep-gemm",
+    "numpy>=2.4.4",
+    "triton>=3.6.0",
+]
+
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+deep-gemm = { url = "https://github.com/samsja/flash-attn-builds/releases/download/v0.2/deep_gemm-2.3.0+477618c-cp312-cp312-linux_x86_64.whl" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
