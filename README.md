@@ -22,7 +22,7 @@ python main.py --mode all --warmup 10 --iters 20
 ## Modes
 
 - `--mode correctness`: compare forward, `dX`, and `dW` against `torch._grouped_mm`
-- `--mode preprocess`: benchmark `build_group_plan` and the Triton direct quantization kernels
+- `--mode preprocess`: benchmark `build_grouped_layout` and the Triton direct quantization kernels
 - `--mode bench`: benchmark forward, backward, and combined forward+backward throughput
 - `--mode all`: run everything
 

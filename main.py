@@ -10,9 +10,8 @@ import torch
 from grouped_fp8 import grouped_fp8_gemm
 from utils import (
     GROUP_ALIGNMENT,
-    HAS_TRITON,
     bench_cuda,
-    build_group_plan,
+    build_grouped_layout,
     calc_diff,
     count_bytes,
     grouped_per_block_cast_to_fp8_triton,
@@ -138,7 +137,7 @@ def run_correctness(case: Case) -> dict[str, float]:
     test_x, test_w = clone_with_grad(x, weight)
 
     ref_out = torch._grouped_mm(ref_x, ref_w, offs)
-    test_out = grouped_fp8_gemm(test_x, test_w, offs, implementation="triton")
+    test_out = grouped_fp8_gemm(test_x, test_w, offs)
     grad_out = torch.randn_like(ref_out)
 
     ref_dx, ref_dw = torch.autograd.grad(ref_out, (ref_x, ref_w), grad_outputs=grad_out)
@@ -171,7 +170,7 @@ def bench_forward(
             return torch._grouped_mm(x, weight, offs)
     else:
         def fn() -> torch.Tensor:
-            return grouped_fp8_gemm(x, weight, offs, implementation="triton")
+            return grouped_fp8_gemm(x, weight, offs)
     seconds = bench_cuda(fn, warmup=warmup, iters=iters)
     tflops = case.flops / seconds / 1e12
     return seconds, tflops
@@ -185,7 +184,7 @@ def bench_backward(
     if implementation == "baseline":
         out = torch._grouped_mm(x, weight, offs)
     else:
-        out = grouped_fp8_gemm(x, weight, offs, implementation="triton")
+        out = grouped_fp8_gemm(x, weight, offs)
     grad_out = torch.randn_like(out)
     def fn() -> tuple[torch.Tensor, ...]:
         return torch.autograd.grad(out, (x, weight), grad_outputs=grad_out, retain_graph=True)
@@ -201,7 +200,7 @@ def peak_forward_memory(case: Case, implementation: str) -> tuple[int, int]:
             return torch._grouped_mm(x, weight, offs)
     else:
         def fn() -> torch.Tensor:
-            return grouped_fp8_gemm(x, weight, offs, implementation="triton")
+            return grouped_fp8_gemm(x, weight, offs)
 
     torch.cuda.empty_cache()
     torch.cuda.synchronize()
@@ -224,7 +223,7 @@ def peak_backward_memory(case: Case, implementation: str) -> tuple[int, int]:
     if implementation == "baseline":
         out = torch._grouped_mm(x, weight, offs)
     else:
-        out = grouped_fp8_gemm(x, weight, offs, implementation="triton")
+        out = grouped_fp8_gemm(x, weight, offs)
     grad_out = torch.randn_like(out)
 
     torch.cuda.empty_cache()
@@ -245,19 +244,45 @@ def peak_backward_memory(case: Case, implementation: str) -> tuple[int, int]:
 def run_preprocess_microbench(case: Case, warmup: int, iters: int) -> None:
     x, weight, offs = case.make_tensors()
     plan_seconds = bench_cuda(
-        lambda: build_group_plan(offs, total_m=x.size(0)),
+        lambda: build_grouped_layout(offs, total_m=x.size(0)),
         warmup=warmup,
         iters=iters,
     )
-    plan = build_group_plan(offs, total_m=x.size(0))
+    (
+        _total_m,
+        padded_total_m,
+        _grouped_layout,
+        block_to_group,
+        ks_tensor,
+        starts_tensor,
+        actual_ms_tensor,
+        block_starts_tensor,
+    ) = build_grouped_layout(offs, total_m=x.size(0))
     token_seconds = bench_cuda(
-        lambda: grouped_per_token_cast_to_fp8_triton(x, plan, False, GROUP_ALIGNMENT),
+        lambda: grouped_per_token_cast_to_fp8_triton(
+            x,
+            padded_total_m,
+            block_to_group,
+            starts_tensor,
+            actual_ms_tensor,
+            block_starts_tensor,
+            False,
+            GROUP_ALIGNMENT,
+        ),
         warmup=warmup,
         iters=iters,
     )
     channel_seconds = bench_cuda(
         lambda: grouped_per_channel_cast_to_fp8_sm90_kmajor_triton(
-            x, plan, False, GROUP_ALIGNMENT
+            x,
+            padded_total_m,
+            block_to_group,
+            starts_tensor,
+            actual_ms_tensor,
+            ks_tensor,
+            block_starts_tensor,
+            False,
+            GROUP_ALIGNMENT,
         ),
         warmup=warmup,
         iters=iters,
@@ -270,7 +295,7 @@ def run_preprocess_microbench(case: Case, warmup: int, iters: int) -> None:
         iters=iters,
     )
     print(f"[preprocess] {case.name} impl=triton")
-    print(f"  build_group_plan:   {plan_seconds * 1e6:.1f} us")
+    print(f"  build_grouped_layout:{plan_seconds * 1e6:.1f} us")
     print(
         f"  grouped token-quant:  {token_seconds * 1e6:.1f} us "
         f"| {count_bytes(x) / token_seconds / 1e9:.1f} GB/s"
@@ -353,12 +378,9 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    if not HAS_TRITON:
-        raise RuntimeError("Triton was requested but is not available")
-
     print(
         f"device={torch.cuda.get_device_name()} capability={torch.cuda.get_device_capability()} "
-        f"triton={HAS_TRITON}"
+        "triton=True"
     )
     print("target=sm90")
 
