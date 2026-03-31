@@ -11,10 +11,10 @@ from utils import (
     GROUP_ALIGNMENT,
     GroupPlan,
     build_group_plan,
-    compact_rows_inplace_triton,
     grouped_per_block_cast_to_fp8_triton,
     grouped_per_channel_cast_to_fp8_sm90_kmajor_triton,
     grouped_per_token_cast_to_fp8_triton,
+    unpack_rows_triton,
 )
 
 
@@ -72,7 +72,7 @@ def _validate_inputs(
 
 
 def _unpack_output(x: torch.Tensor, plan: GroupPlan) -> torch.Tensor:
-    return compact_rows_inplace_triton(x, plan)
+    return unpack_rows_triton(x, plan)
 
 
 def _quantize_tokens(
