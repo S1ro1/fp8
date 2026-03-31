@@ -7,6 +7,7 @@ This repository benchmarks a DeepGEMM-based FP8 drop-in replacement for `torch._
 - FP8 grouped weight-grad via DeepGEMM K-grouped kernels
 
 The public entrypoint is [`main.py`](/home/matej/dev/deep-gemm-fp8-playground/main.py).
+The linear benchmark entrypoint is [`linear_main.py`](/home/matej/dev/deep-gemm-fp8-playground/linear_main.py).
 
 ## Run
 
@@ -17,6 +18,14 @@ ssh ltc-idc3-hgx8-h200-126
 cd /home/matej/dev/deep-gemm-fp8-playground
 . .venv/bin/activate
 python main.py --mode all --warmup 10 --iters 20
+```
+
+For the standalone linear benchmark:
+
+```bash
+cd /home/matej/dev/deep-gemm-fp8-playground
+. .venv/bin/activate
+python linear_main.py --mode all --warmup 2 --iters 5
 ```
 
 ## Modes
@@ -30,6 +39,12 @@ python main.py --mode all --warmup 10 --iters 20
 
 - `mixtral_ffn_up_32k_top4`: 8 experts, `K=4096`, `N=14336`, routed tokens `32_768 * 4`
 - `mixtral_ffn_down_32k_top4`: 8 experts, `K=14336`, `N=4096`, routed tokens `32_768 * 4`
+
+Linear:
+
+- `glm5_dense_{8k,16k,32k}`: `K=6144`, `N=6144`
+- `glm5_mlp_up_{8k,16k,32k}`: `K=6144`, `N=12288`
+- `glm5_mlp_down_{8k,16k,32k}`: `K=12288`, `N=6144`
 
 ## Latest H200 Run
 

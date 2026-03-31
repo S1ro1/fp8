@@ -712,3 +712,14 @@ def grouped_per_block_cast_to_fp8_triton(
     )
     return out, sf
 
+
+def per_block_cast_to_fp8_triton(
+    x: torch.Tensor, use_ue8m0: bool, gran_k: int = GROUP_ALIGNMENT
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    assert x.dim() == 2
+    out, sf = grouped_per_block_cast_to_fp8_triton(
+        x.unsqueeze(0),
+        use_ue8m0,
+        gran_k,
+    )
+    return out[0], sf[0]
