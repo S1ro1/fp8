@@ -41,6 +41,52 @@ def _validate_inputs(
         raise RuntimeError("out_dtype must match input dtype")
 
 
+def _compute_grad_weight(
+    x: torch.Tensor,
+    grad_output: torch.Tensor,
+    weight_shape: torch.Size,
+    padded_total_m: int,
+    block_to_group: torch.Tensor,
+    ks_tensor: torch.Tensor,
+    starts_tensor: torch.Tensor,
+    actual_ms_tensor: torch.Tensor,
+    block_starts_tensor: torch.Tensor,
+    aligned_ms: list[int],
+) -> torch.Tensor:
+    x_k_major = grouped_per_channel_cast_to_fp8_sm90_kmajor_triton(
+        x,
+        padded_total_m,
+        block_to_group,
+        starts_tensor,
+        actual_ms_tensor,
+        ks_tensor,
+        block_starts_tensor,
+        False,
+        GROUP_ALIGNMENT,
+    )
+    dy_k_major = grouped_per_channel_cast_to_fp8_sm90_kmajor_triton(
+        grad_output,
+        padded_total_m,
+        block_to_group,
+        starts_tensor,
+        actual_ms_tensor,
+        ks_tensor,
+        block_starts_tensor,
+        False,
+        GROUP_ALIGNMENT,
+    )
+    grad_weight = torch.zeros(weight_shape, device=x.device, dtype=torch.float32)
+    deep_gemm.k_grouped_fp8_gemm_nt_contiguous(
+        x_k_major,
+        dy_k_major,
+        grad_weight,
+        aligned_ms,
+        ks_tensor,
+        grad_weight,
+    )
+    return grad_weight.to(torch.bfloat16)
+
+
 class GroupedFP8Gemm(torch.autograd.Function):
     @staticmethod
     def forward(
@@ -138,42 +184,18 @@ class GroupedFP8Gemm(torch.autograd.Function):
         grad_x = grad_weight = None
 
         if ctx.needs_input_grad[1]:
-            x_k_major = grouped_per_channel_cast_to_fp8_sm90_kmajor_triton(
+            grad_weight = _compute_grad_weight(
                 x,
-                padded_total_m,
-                block_to_group,
-                starts_tensor,
-                actual_ms_tensor,
-                ks_tensor,
-                block_starts_tensor,
-                False,
-                GROUP_ALIGNMENT,
-            )
-            dy_k_major = grouped_per_channel_cast_to_fp8_sm90_kmajor_triton(
                 grad_output,
+                weight.shape,
                 padded_total_m,
                 block_to_group,
+                ks_tensor,
                 starts_tensor,
                 actual_ms_tensor,
-                ks_tensor,
                 block_starts_tensor,
-                False,
-                GROUP_ALIGNMENT,
-            )
-            grad_weight = torch.zeros(
-                weight.shape,
-                device=x.device,
-                dtype=torch.float32,
-            )
-            deep_gemm.k_grouped_fp8_gemm_nt_contiguous(
-                x_k_major,
-                dy_k_major,
-                grad_weight,
                 aligned_ms,
-                ks_tensor,
-                grad_weight,
             )
-            grad_weight = grad_weight.to(torch.bfloat16)
 
         if ctx.needs_input_grad[0]:
             dy_fp8 = grouped_per_token_cast_to_fp8_triton(
